@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>StepMath ver 1.0.4</title>
+    <title>StepMath ver 1.0.6</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -18,7 +18,6 @@
             overscroll-behavior: none;
         }
 
-        /* 重要: Reactルート要素の高さを確保 */
         #root {
             height: 100vh;
             width: 100%;
@@ -73,7 +72,7 @@
         const { useState, useEffect, useRef, useCallback } = React;
 
         // --- 設定と定数 ---
-        const VERSION = "ver 1.0.4";
+        const VERSION = "ver 1.0.6";
         const APP_ID = "stepmath_v1";
         
         // --- カリキュラム設計 (スモールステップ) ---
@@ -119,11 +118,35 @@
                     let a = Math.floor(Math.random() * 9) - 4;
                     if (a === 0 || a === 1) a = 2;
                     const b = a * x;
-                    return { q: `${a}x = ${b}`, a: x, hint: `両辺を ${a} でわってみよう` };
+                    const coeffStr = a === -1 ? "-" : a;
+                    return { q: `${coeffStr}x = ${b}`, a: x, hint: `両辺を ${a} でわってみよう` };
                 }
             },
             {
                 id: 4,
+                title: "分数の係数",
+                description: "分数が出てきても大丈夫。逆数をかけよう。",
+                goal: 10,
+                gen: () => {
+                    // (1/a)x = b または (a/b)x = c の形
+                    // 今回は基本の (1/a)x = b を中心にする
+                    const a = Math.floor(Math.random() * 8) + 2; // 分母 2~9
+                    let b = Math.floor(Math.random() * 19) - 9; // 右辺 -9~9
+                    if (b === 0) b = 2; // 0は避ける
+                    
+                    // 答え x = a * b
+                    const x = a * b;
+                    
+                    // 表示: \frac{1}{a}x = b
+                    return { 
+                        q: `\\frac{1}{${a}}x = ${b}`, 
+                        a: x, 
+                        hint: `両辺に ${a} をかけてみよう` 
+                    };
+                }
+            },
+            {
+                id: 5,
                 title: "基本の一次方程式",
                 description: "移項して、整理して、最後にわる。",
                 goal: 15,
@@ -137,7 +160,7 @@
                 }
             },
             {
-                id: 5,
+                id: 6,
                 title: "連立方程式の基礎",
                 description: "上の式と下の式を足したり引いたり。",
                 goal: 10,
@@ -162,6 +185,59 @@
         };
 
         // --- コンポーネント ---
+
+        // 数式表示コンポーネント (分数の描画対応)
+        const MathDisplay = ({ q, isSystem }) => {
+            if (isSystem) {
+                const parts = q.replace('\\begin{cases}', '').replace('\\end{cases}', '').split('\\\\');
+                return (
+                    <div className="flex items-center text-2xl font-mono font-bold text-slate-700 py-4">
+                        <div className="text-4xl mr-2 text-slate-300">{'{'}</div>
+                        <div className="flex flex-col gap-2 text-left">
+                            {parts.map((p, i) => <div key={i}>{p.trim()}</div>)}
+                        </div>
+                    </div>
+                );
+            }
+
+            // 分数 \frac{n}{d} を検出してHTMLに変換する簡易パーサー
+            const renderParts = () => {
+                const parts = [];
+                let currentStr = q;
+                const fracRegex = /\\frac\{([^{]+)\}\{([^{]+)\}/;
+
+                while (true) {
+                    const match = currentStr.match(fracRegex);
+                    if (!match) {
+                        parts.push(<span key={parts.length}>{currentStr}</span>);
+                        break;
+                    }
+
+                    const [full, num, den] = match;
+                    const index = match.index;
+
+                    if (index > 0) {
+                        parts.push(<span key={parts.length}>{currentStr.substring(0, index)}</span>);
+                    }
+
+                    parts.push(
+                        <span key={parts.length} className="inline-flex flex-col items-center align-middle mx-1 -my-4" style={{verticalAlign: 'middle'}}>
+                            <span className="border-b-2 border-slate-700 px-1 text-lg mb-0.5 leading-none">{num}</span>
+                            <span className="text-lg leading-none">{den}</span>
+                        </span>
+                    );
+
+                    currentStr = currentStr.substring(index + full.length);
+                }
+                return parts;
+            };
+
+            return (
+                <div className="text-3xl font-mono font-bold text-slate-700 py-6 flex items-center justify-center flex-wrap">
+                    {renderParts()}
+                </div>
+            );
+        };
 
         // 1. タイトル画面 & レベル選択
         const Home = ({ userState, startGame, resetData }) => {
@@ -190,7 +266,6 @@
                         <div className="flex-1 overflow-y-auto pr-1 pb-4 min-h-0">
                             <div className="grid gap-3">
                                 {CURRICULUM.map((level, idx) => {
-                                    // 解放条件: レベル1は常に解放。それ以外は「前のレベル(id-1)をクリアしているか」
                                     const isUnlocked = idx === 0 || userState.clearedLevels.includes(level.id - 1);
                                     
                                     return (
@@ -296,21 +371,6 @@
                     setMessage({ text: problem.hint, type: 'error' });
                     setTimeout(() => setShake(false), 500);
                 }
-            };
-
-            const MathDisplay = ({ q, isSystem }) => {
-                if (isSystem) {
-                    const parts = q.replace('\\begin{cases}', '').replace('\\end{cases}', '').split('\\\\');
-                    return (
-                        <div className="flex items-center text-2xl font-mono font-bold text-slate-700 py-4">
-                            <div className="text-4xl mr-2 text-slate-300">{'{'}</div>
-                            <div className="flex flex-col gap-2 text-left">
-                                {parts.map((p, i) => <div key={i}>{p.trim()}</div>)}
-                            </div>
-                        </div>
-                    );
-                }
-                return <div className="text-3xl font-mono font-bold text-slate-700 py-6">{q}</div>;
             };
 
             return (
@@ -428,7 +488,6 @@
                 const xp = 100 + (maxStreak * 10);
                 
                 setUserState(prev => {
-                    // クリアしたレベルIDそのものを保存するロジックに変更
                     const newCleared = prev.clearedLevels.includes(levelId) 
                         ? prev.clearedLevels 
                         : [...prev.clearedLevels, levelId];
