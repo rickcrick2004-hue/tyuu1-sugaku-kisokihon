@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>StepMath ver 1.0.4</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;700;800&display=swap');
+        
+        body {
+            font-family: 'M PLUS Rounded 1c', sans-serif;
+            background-color: #f0f9ff;
+            touch-action: manipulation;
+            overscroll-behavior: none;
+        }
+
+        /* 重要: Reactルート要素の高さを確保 */
+        #root {
+            height: 100vh;
+            width: 100%;
+        }
+
+        /* カスタムアニメーション */
+        @keyframes pop {
+            0% { transform: scale(0.8); opacity: 0; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-5px); }
+            75% { transform: translateX(5px); }
+        }
+
+        @keyframes float {
+            0% { transform: translateY(0px); }
+            50% { transform: translateY(-10px); }
+            100% { transform: translateY(0px); }
+        }
+
+        .animate-pop { animation: pop 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+        .animate-shake { animation: shake 0.4s ease-in-out; }
+        .animate-float { animation: float 3s ease-in-out infinite; }
+
+        .btn-press:active {
+            transform: translateY(2px);
+            box-shadow: 0 1px 0 rgba(0,0,0,0.1);
+        }
+
+        .progress-stripe {
+            background-image: linear-gradient(
+                45deg,
+                rgba(255, 255, 255, 0.15) 25%,
+                transparent 25%,
+                transparent 50%,
+                rgba(255, 255, 255, 0.15) 50%,
+                rgba(255, 255, 255, 0.15) 75%,
+                transparent 75%,
+                transparent
+            );
+            background-size: 1rem 1rem;
+        }
+    </style>
+</head>
+<body class="text-slate-700 overflow-hidden select-none">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useCallback } = React;
+
+        // --- 設定と定数 ---
+        const VERSION = "ver 1.0.4";
+        const APP_ID = "stepmath_v1";
+        
+        // --- カリキュラム設計 (スモールステップ) ---
+        const CURRICULUM = [
+            {
+                id: 1,
+                title: "正負の数入門",
+                description: "まずはここから！プラスとマイナスの計算。",
+                goal: 10,
+                gen: () => {
+                    const a = Math.floor(Math.random() * 19) - 9;
+                    const b = Math.floor(Math.random() * 19) - 9;
+                    const op = Math.random() > 0.5 ? '+' : '-';
+                    if (a === 0 && b === 0) return { q: "1 - 1", a: 0 };
+                    
+                    let ans = op === '+' ? a + b : a - b;
+                    let qStr = `${a} ${op} ${b >= 0 ? b : '(' + b + ')'}`;
+                    return { q: qStr, a: ans, hint: "数直線で考えてみよう" };
+                }
+            },
+            {
+                id: 2,
+                title: "移項（いこう）の練習",
+                description: "＝(イコール)の橋を渡ると符号が変わるよ。",
+                goal: 10,
+                gen: () => {
+                    const x = Math.floor(Math.random() * 19) - 9;
+                    const a = Math.floor(Math.random() * 19) - 9;
+                    if (a === 0) return { q: "x + 2 = 5", a: 3 };
+                    const b = x + a;
+                    const op = a >= 0 ? '+' : '-';
+                    const dispA = Math.abs(a);
+                    return { q: `x ${op} ${dispA} = ${b}`, a: x, hint: `${op} ${dispA} を反対側に動かすと...` };
+                }
+            },
+            {
+                id: 3,
+                title: "係数（けいすう）の処理",
+                description: "かけ算の逆はわり算だね。",
+                goal: 10,
+                gen: () => {
+                    const x = Math.floor(Math.random() * 19) - 9;
+                    let a = Math.floor(Math.random() * 9) - 4;
+                    if (a === 0 || a === 1) a = 2;
+                    const b = a * x;
+                    return { q: `${a}x = ${b}`, a: x, hint: `両辺を ${a} でわってみよう` };
+                }
+            },
+            {
+                id: 4,
+                title: "基本の一次方程式",
+                description: "移項して、整理して、最後にわる。",
+                goal: 15,
+                gen: () => {
+                    const x = Math.floor(Math.random() * 11) - 5; 
+                    let a = Math.floor(Math.random() * 5) + 2;
+                    const b = Math.floor(Math.random() * 19) - 9;
+                    const c = a * x + b;
+                    const op = b >= 0 ? '+' : '-';
+                    return { q: `${a}x ${op} ${Math.abs(b)} = ${c}`, a: x, hint: `まずは ${op} ${Math.abs(b)} を移項しよう` };
+                }
+            },
+            {
+                id: 5,
+                title: "連立方程式の基礎",
+                description: "上の式と下の式を足したり引いたり。",
+                goal: 10,
+                gen: () => {
+                    const x = Math.floor(Math.random() * 6);
+                    const y = Math.floor(Math.random() * 6);
+                    const eq1 = x + y;
+                    const eq2 = x - y;
+                    return { 
+                        q: `\\begin{cases} x + y = ${eq1} \\\\ x - y = ${eq2} \\end{cases}`, 
+                        a: x, 
+                        isSystem: true,
+                        subQ: "xの値は？",
+                        hint: "上の式と下の式を足してみよう。yが消えるよ。" 
+                    };
+                }
+            }
+        ];
+
+        const playSound = (type) => {
+            // console.log(`Sound: ${type}`);
+        };
+
+        // --- コンポーネント ---
+
+        // 1. タイトル画面 & レベル選択
+        const Home = ({ userState, startGame, resetData }) => {
+            return (
+                <div className="flex flex-col h-full bg-sky-50 overflow-hidden">
+                    <div className="flex-none pt-8 pb-4 text-center animate-float">
+                        <h1 className="text-4xl font-extrabold text-sky-600 tracking-wider mb-2">StepMath</h1>
+                        <span className="text-xs font-mono text-sky-400 bg-sky-100 px-2 py-1 rounded-full">{VERSION}</span>
+                    </div>
+
+                    <div className="flex-1 w-full max-w-md mx-auto px-6 min-h-0 flex flex-col">
+                        <div className="flex-none bg-white p-4 rounded-2xl shadow-lg border-2 border-sky-100 mb-4">
+                            <div className="flex justify-between items-end mb-2">
+                                <span className="font-bold text-slate-500">Player Lv.</span>
+                                <span className="text-3xl font-black text-sky-500">{Math.floor(userState.totalXP / 100) + 1}</span>
+                            </div>
+                            <div className="w-full bg-slate-100 h-3 rounded-full overflow-hidden">
+                                <div 
+                                    className="bg-sky-400 h-full transition-all duration-1000 progress-stripe"
+                                    style={{ width: `${userState.totalXP % 100}%` }}
+                                ></div>
+                            </div>
+                            <div className="text-right text-xs text-slate-400 mt-1">Next Lv: {(Math.floor(userState.totalXP / 100) + 1) * 100} XP</div>
+                        </div>
+
+                        <div className="flex-1 overflow-y-auto pr-1 pb-4 min-h-0">
+                            <div className="grid gap-3">
+                                {CURRICULUM.map((level, idx) => {
+                                    // 解放条件: レベル1は常に解放。それ以外は「前のレベル(id-1)をクリアしているか」
+                                    const isUnlocked = idx === 0 || userState.clearedLevels.includes(level.id - 1);
+                                    
+                                    return (
+                                        <button
+                                            key={level.id}
+                                            onClick={() => isUnlocked && startGame(level.id)}
+                                            disabled={!isUnlocked}
+                                            className={`p-4 rounded-xl text-left transition-all duration-200 border-2 relative overflow-hidden group w-full
+                                                ${isUnlocked 
+                                                    ? 'bg-white border-sky-200 hover:border-sky-400 shadow-sm active:scale-95' 
+                                                    : 'bg-slate-100 border-slate-200 opacity-60 cursor-not-allowed'}`}
+                                        >
+                                            <div className="flex justify-between items-center z-10 relative">
+                                                <div>
+                                                    <div className="flex items-center gap-2">
+                                                        <span className={`text-xs font-bold px-2 py-0.5 rounded ${isUnlocked ? 'bg-sky-100 text-sky-600' : 'bg-slate-200 text-slate-500'}`}>
+                                                            STEP {level.id}
+                                                        </span>
+                                                        {userState.levelHighScores[level.id] >= level.goal && (
+                                                            <span className="text-yellow-500">★ CLEAR</span>
+                                                        )}
+                                                    </div>
+                                                    <h3 className="font-bold text-lg text-slate-700 mt-1">{level.title}</h3>
+                                                    <p className="text-xs text-slate-500 mt-1">{level.description}</p>
+                                                </div>
+                                                <div className="text-2xl">
+                                                    {isUnlocked ? '▶' : '🔒'}
+                                                </div>
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div className="flex-none p-4 text-center">
+                         <button onClick={resetData} className="text-xs text-slate-300 underline">データをリセット</button>
+                    </div>
+                </div>
+            );
+        };
+
+        // 2. ゲーム画面
+        const Game = ({ levelId, onBack, onComplete }) => {
+            const levelData = CURRICULUM.find(c => c.id === levelId);
+            const [problem, setProblem] = useState(null);
+            const [input, setInput] = useState("");
+            const [message, setMessage] = useState(null);
+            const [streak, setStreak] = useState(0);
+            const [progress, setProgress] = useState(0);
+            const [shake, setShake] = useState(false);
+
+            const generate = useCallback(() => {
+                const newProb = levelData.gen();
+                setProblem(newProb);
+                setInput("");
+                setMessage(null);
+            }, [levelData]);
+
+            useEffect(() => {
+                generate();
+            }, [generate]);
+
+            const handleInput = (val) => {
+                if (message && message.type === 'success') return;
+
+                if (val === 'DEL') {
+                    setInput(prev => prev.slice(0, -1));
+                } else if (val === '-') {
+                    if (input === "") setInput("-");
+                    else if (input.startsWith("-")) setInput(input.substring(1));
+                    else setInput("-" + input);
+                } else if (val === 'ENTER') {
+                    checkAnswer();
+                } else {
+                    if (input.length < 5) setInput(prev => prev + val);
+                }
+            };
+
+            const checkAnswer = () => {
+                if (!input || input === "-") return;
+                
+                const userVal = parseInt(input, 10);
+                if (userVal === problem.a) {
+                    const isGoal = progress + 1 >= levelData.goal;
+                    playSound('correct');
+                    setMessage({ text: "Perfect!", type: 'success' });
+                    setStreak(s => s + 1);
+                    setProgress(p => p + 1);
+
+                    setTimeout(() => {
+                        if (isGoal) {
+                            onComplete(levelData.id, streak + 1);
+                        } else {
+                            generate();
+                        }
+                    }, 1000);
+                } else {
+                    playSound('wrong');
+                    setShake(true);
+                    setStreak(0);
+                    setMessage({ text: problem.hint, type: 'error' });
+                    setTimeout(() => setShake(false), 500);
+                }
+            };
+
+            const MathDisplay = ({ q, isSystem }) => {
+                if (isSystem) {
+                    const parts = q.replace('\\begin{cases}', '').replace('\\end{cases}', '').split('\\\\');
+                    return (
+                        <div className="flex items-center text-2xl font-mono font-bold text-slate-700 py-4">
+                            <div className="text-4xl mr-2 text-slate-300">{'{'}</div>
+                            <div className="flex flex-col gap-2 text-left">
+                                {parts.map((p, i) => <div key={i}>{p.trim()}</div>)}
+                            </div>
+                        </div>
+                    );
+                }
+                return <div className="text-3xl font-mono font-bold text-slate-700 py-6">{q}</div>;
+            };
+
+            return (
+                <div className="flex flex-col h-full bg-slate-50">
+                    <div className="h-16 flex items-center justify-between px-4 bg-white shadow-sm z-10">
+                        <button onClick={onBack} className="text-slate-400 font-bold p-2">✕ 中断</button>
+                        <div className="flex flex-col items-center">
+                            <span className="text-xs font-bold text-slate-400">STEP {levelId}</span>
+                            <div className="flex gap-1">
+                                {[...Array(5)].map((_, i) => (
+                                    <div key={i} className={`w-2 h-2 rounded-full ${i < (progress % 5) ? 'bg-sky-400' : 'bg-slate-200'}`}></div>
+                                ))}
+                            </div>
+                        </div>
+                        <div className="text-orange-400 font-bold w-16 text-right">
+                            {streak > 1 ? `${streak}連鎖` : ''}
+                        </div>
+                    </div>
+
+                    <div className="flex-1 flex flex-col items-center justify-center p-4 relative">
+                        <div className="absolute top-0 left-0 w-full h-1 bg-slate-200">
+                            <div 
+                                className="h-full bg-green-400 transition-all duration-500" 
+                                style={{ width: `${(progress / levelData.goal) * 100}%` }}
+                            ></div>
+                        </div>
+
+                        <div className={`bg-white rounded-2xl p-6 shadow-md w-full max-w-sm text-center mb-6 min-h-[160px] flex flex-col items-center justify-center transition-all ${shake ? 'animate-shake border-2 border-red-200' : 'border-2 border-transparent'}`}>
+                            {problem && <MathDisplay q={problem.q} isSystem={problem.isSystem} />}
+                            {problem?.subQ && <div className="text-sm text-slate-500 font-bold">{problem.subQ}</div>}
+                            
+                            {message && (
+                                <div className={`absolute -bottom-4 left-1/2 transform -translate-x-1/2 px-4 py-1 rounded-full text-sm font-bold shadow-lg animate-pop whitespace-nowrap
+                                    ${message.type === 'success' ? 'bg-green-500 text-white' : 'bg-orange-100 text-orange-600 border border-orange-200'}`}>
+                                    {message.text}
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="flex gap-2 items-center mb-2">
+                            <div className="text-2xl font-bold text-slate-400">x =</div>
+                            <div className={`w-32 h-14 bg-white rounded-xl border-b-4 flex items-center justify-center text-3xl font-mono font-bold tracking-widest
+                                ${message?.type === 'success' ? 'border-green-400 text-green-600 bg-green-50' : 'border-slate-300 text-slate-700'}`}>
+                                {input}<span className="animate-pulse text-slate-300">|</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="bg-white pb-6 pt-2 px-2 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] rounded-t-3xl">
+                        <div className="grid grid-cols-3 gap-2 max-w-sm mx-auto">
+                            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(num => (
+                                <button key={num} onClick={() => handleInput(num.toString())} 
+                                    className="h-14 rounded-lg bg-sky-50 text-sky-600 font-bold text-2xl shadow-sm border-b-2 border-sky-100 active:border-b-0 active:translate-y-[2px] transition-all">
+                                    {num}
+                                </button>
+                            ))}
+                            <button onClick={() => handleInput('-')} className="h-14 rounded-lg bg-slate-100 text-slate-600 font-bold text-2xl shadow-sm border-b-2 border-slate-200 active:border-b-0 active:translate-y-[2px]">+/-</button>
+                            <button onClick={() => handleInput('0')} className="h-14 rounded-lg bg-sky-50 text-sky-600 font-bold text-2xl shadow-sm border-b-2 border-sky-100 active:border-b-0 active:translate-y-[2px]">0</button>
+                            <button onClick={() => handleInput('DEL')} className="h-14 rounded-lg bg-slate-100 text-red-400 font-bold text-lg shadow-sm border-b-2 border-slate-200 active:border-b-0 active:translate-y-[2px]">BS</button>
+                        </div>
+                        <button onClick={() => handleInput('ENTER')} 
+                            className="mt-3 w-full max-w-sm mx-auto block h-14 rounded-xl bg-sky-500 text-white font-bold text-xl shadow-md border-b-4 border-sky-600 active:border-b-0 active:translate-y-[4px] transition-all">
+                            決定
+                        </button>
+                    </div>
+                </div>
+            );
+        };
+
+        // 3. クリア画面
+        const Result = ({ xpGained, onHome }) => {
+            return (
+                <div className="flex flex-col h-full items-center justify-center bg-slate-800/90 text-white absolute inset-0 z-50 animate-pop">
+                    <div className="text-6xl mb-4">🎉</div>
+                    <h2 className="text-3xl font-black text-yellow-400 mb-2">STAGE CLEAR!</h2>
+                    <p className="text-slate-300 mb-8">よく頑張ったね！すごい！</p>
+                    
+                    <div className="bg-white/10 p-6 rounded-2xl mb-8 w-64 text-center">
+                        <div className="text-sm text-slate-300">獲得経験値</div>
+                        <div className="text-4xl font-mono font-bold text-green-400">+{xpGained} XP</div>
+                    </div>
+
+                    <button onClick={onHome} className="bg-white text-sky-600 px-8 py-3 rounded-full font-bold shadow-lg hover:scale-105 transition-transform">
+                        ホームへ戻る
+                    </button>
+                </div>
+            );
+        };
+
+        // --- メインアプリ ---
+        const App = () => {
+            const [view, setView] = useState('home');
+            const [activeLevel, setActiveLevel] = useState(null);
+            const [resultData, setResultData] = useState(null);
+            
+            const [userState, setUserState] = useState(() => {
+                const saved = localStorage.getItem(APP_ID);
+                return saved ? JSON.parse(saved) : {
+                    totalXP: 0,
+                    clearedLevels: [],
+                    levelHighScores: {}
+                };
+            });
+
+            useEffect(() => {
+                localStorage.setItem(APP_ID, JSON.stringify(userState));
+            }, [userState]);
+
+            const startGame = (levelId) => {
+                setActiveLevel(levelId);
+                setView('game');
+            };
+
+            const completeLevel = (levelId, maxStreak) => {
+                const xp = 100 + (maxStreak * 10);
+                
+                setUserState(prev => {
+                    // クリアしたレベルIDそのものを保存するロジックに変更
+                    const newCleared = prev.clearedLevels.includes(levelId) 
+                        ? prev.clearedLevels 
+                        : [...prev.clearedLevels, levelId];
+                    
+                    return {
+                        ...prev,
+                        totalXP: prev.totalXP + xp,
+                        clearedLevels: newCleared,
+                        levelHighScores: {
+                            ...prev.levelHighScores,
+                            [levelId]: Math.max(prev.levelHighScores[levelId] || 0, CURRICULUM.find(c=>c.id===levelId).goal)
+                        }
+                    };
+                });
+
+                setResultData({ xp });
+                setView('result');
+            };
+
+            const resetData = () => {
+                if(confirm("本当にデータをリセットしますか？")) {
+                    localStorage.removeItem(APP_ID);
+                    location.reload();
+                }
+            };
+
+            return (
+                <div className="h-full w-full max-w-md mx-auto bg-white shadow-2xl overflow-hidden relative">
+                    {view === 'home' && (
+                        <Home userState={userState} startGame={startGame} resetData={resetData} />
+                    )}
+                    {view === 'game' && (
+                        <Game levelId={activeLevel} onBack={() => setView('home')} onComplete={completeLevel} />
+                    )}
+                    {view === 'result' && (
+                        <Result xpGained={resultData?.xp} onHome={() => setView('home')} />
+                    )}
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
